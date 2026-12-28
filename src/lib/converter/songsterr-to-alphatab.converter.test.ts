@@ -1720,4 +1720,101 @@ describe('SongsterrToAlphaTabConverter', () => {
       expect(normalDuration).toBe(4 * 960);
     });
   });
+
+  describe('guitar and bass notation', () => {
+    // Two bars, so the clef is checked beyond the first one. Open E string.
+    const revision: SongsterrRevisionTrackPayload = {
+      measures: [1, 2].map(() => ({
+        voices: [
+          {
+            beats: [
+              { type: 1, duration: [1, 1], notes: [{ string: 3, fret: 0 }] }
+            ]
+          }
+        ],
+        signature: [4, 4]
+      }))
+    };
+
+    function exportTrack(overrides: Partial<SongsterrStateMetaCurrentTrack>) {
+      const { data } = convertSingle(
+        revision,
+        makeTrackMeta({ tuning: [43, 38, 33, 28], ...overrides })
+      );
+      const gpif = readGpif(data);
+      return {
+        gpif,
+        clefs: [...gpif.matchAll(/<Clef>(.*?)<\/Clef>/g)].map((m) => m[1]),
+        transposeOctave: gpif.match(
+          /<Transpose>.*?<Octave>(-?\d+)<\/Octave>/s
+        )?.[1]
+      };
+    }
+
+    it.each([32, 33, 34, 39, 43])(
+      'writes program %i in bass clef, an octave above sounding pitch',
+      (instrumentId) => {
+        const { gpif, clefs, transposeOctave } = exportTrack({ instrumentId });
+
+        expect(clefs).toEqual(['F4', 'F4']);
+        expect(transposeOctave).toBe('-1');
+        // Sounding pitch stays E1 (MIDI 28); written pitch is an octave up.
+        expect(gpif).toContain(
+          '<Property name="Midi"><Number>28</Number></Property>'
+        );
+        expect(gpif).toMatch(
+          /name="ConcertPitch"><Pitch><Step>E<\/Step><Accidental><\/Accidental><Octave>2</
+        );
+        expect(gpif).toMatch(
+          /name="TransposedPitch"><Pitch><Step>E<\/Step><Accidental><\/Accidental><Octave>3</
+        );
+      }
+    );
+
+    it.each([24, 27, 31])(
+      'writes guitar program %i in treble clef, an octave above sounding pitch',
+      (instrumentId) => {
+        const { gpif, clefs, transposeOctave } = exportTrack({
+          instrumentId,
+          tuning: [64, 59, 55, 40]
+        });
+
+        expect(clefs).toEqual(['G2', 'G2']);
+        expect(transposeOctave).toBe('-1');
+        // Sounding pitch stays E2 (MIDI 40); written pitch is an octave up.
+        expect(gpif).toContain(
+          '<Property name="Midi"><Number>40</Number></Property>'
+        );
+        expect(gpif).toMatch(
+          /name="TransposedPitch"><Pitch><Step>E<\/Step><Accidental><\/Accidental><Octave>4</
+        );
+      }
+    );
+
+    it('leaves other instruments and drum tracks unchanged', () => {
+      const piano = exportTrack({ instrumentId: 0 });
+      expect(piano.clefs).toEqual(['G2', 'G2']);
+      expect(piano.transposeOctave).toBe('0');
+
+      const drums = exportTrack({ instrumentId: 33, isDrums: true });
+      expect(drums.clefs).not.toContain('F4');
+      expect(drums.transposeOctave).toBe('0');
+    });
+
+    it('does not change the exported MIDI pitch', () => {
+      const trackMeta = makeTrackMeta({
+        instrumentId: 33,
+        tuning: [43, 38, 33, 28]
+      });
+      const { data } = new SongsterrToAlphaTabConverter().toMidi({
+        meta: makeMeta([trackMeta]),
+        revisions: [{ trackMeta, revision }]
+      });
+      // Note-on, channel 0, key 28.
+      const hasNoteOn = (key: number) =>
+        data.some((byte, i) => byte === 0x90 && data[i + 1] === key);
+      expect(hasNoteOn(28)).toBe(true);
+      expect(hasNoteOn(40)).toBe(false);
+    });
+  });
 });

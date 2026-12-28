@@ -10,7 +10,11 @@ import type {
   SongsterrStateMetaCurrentTrack
 } from '$lib/types';
 import { mapSongsterrDuration } from './duration-mapper';
-import { mapSongsterrInstrumentToPlayback } from './instrument-map';
+import {
+  isBassProgram,
+  isGuitarProgram,
+  mapSongsterrInstrumentToPlayback
+} from './instrument-map';
 import { patchGp7Percussion } from './gp7-percussion-patch';
 import { patchGp7Harmonics } from './gp7-harmonic-patch';
 import { patchGp7RseSounds } from './gp7-rse-patch';
@@ -447,6 +451,17 @@ export class SongsterrToAlphaTabConverter {
     }
     const isPercussion = playbackMapping.isPercussion || !!trackMeta.isDrums;
     staff.isPercussion = isPercussion;
+    /*
+     * Guitar and bass are written one octave above where they sound, and bass
+     * uses the bass clef. alphaTab defaults to treble clef at sounding pitch,
+     * which put their notes too low on the staff. This only affects notation,
+     * not playback pitch.
+     */
+    const isBass = !isPercussion && isBassProgram(playbackMapping.program);
+    const isGuitar = !isPercussion && isGuitarProgram(playbackMapping.program);
+    if (isBass || isGuitar) {
+      staff.displayTranspositionPitch = -12;
+    }
     const numStrings = Array.isArray(tuning) ? tuning.length : 6;
 
     // Pre-scan to find the max voice count across all measures.
@@ -460,6 +475,9 @@ export class SongsterrToAlphaTabConverter {
 
     for (let measureIndex = 0; measureIndex < masterBarCount; measureIndex++) {
       const bar = new alphaTab.model.Bar();
+      if (isBass) {
+        bar.clef = alphaTab.model.Clef.F4;
+      }
       const measure = revision.measures?.[measureIndex];
       const voiceCount = measure?.voices?.length || 0;
 
